@@ -1,0 +1,310 @@
+{
+  "milestones": [
+    {
+      "name": "Planning",
+      "priority": "P0",
+      "complexity": 2,
+      "effortDays": 3,
+      "tasks": [
+        "Draft and finalize PRD with all stakeholder sign-off",
+        "Define success metrics (KPIs: indexing latency, repo coverage, user retention)",
+        "Create technical spec outline with API-first design constraints",
+        "Set up monorepo skeleton (Next.js + FastAPI + shared types package)",
+        "Configure CI/CD pipeline (lint, typecheck, test, build, deploy)",
+        "Define team roles, RACI matrix, and sprint cadence"
+      ],
+      "dependencies": [],
+      "risks": [
+        "Scope creep from undefined requirements",
+        "Stakeholder alignment delays pushing timeline"
+      ]
+    },
+    {
+      "name": "Architecture",
+      "priority": "P0",
+      "complexity": 5,
+      "effortDays": 5,
+      "tasks": [
+        "Produce system architecture diagram (services, data flow, boundaries)",
+        "Define component hierarchy and module boundaries per service",
+        "Design API contract spec (OpenAPI 3.1) for all inter-service communication",
+        "Design data flow: ingestion pipeline, AI request lifecycle, cache invalidation",
+        "Finalize technology stack with version pins (Next.js, FastAPI, SQLAlchemy, Celery, Redis)",
+        "Security architecture: auth (JWT/OAuth2), RBAC, secrets management, audit logging",
+        "Write ADRs (Architecture Decision Records) for all major choices"
+      ],
+      "dependencies": ["Planning"],
+      "risks": [
+        "Over-engineering for scale not yet needed",
+        "Integration gaps between Python backend and JS frontend type system"
+      ]
+    },
+    {
+      "name": "Database",
+      "priority": "P0",
+      "complexity": 4,
+      "effortDays": 4,
+      "tasks": [
+        "Design PostgreSQL schema: users, repos, analysis_results, agent_sessions, reports",
+        "Design Redis data model: rate-limit counters, session cache, job queue metadata",
+        "Write Alembic migration scripts with rollback plans",
+        "Define repository model: metadata, branches, languages, dependencies",
+        "Define user model: auth provider links, permissions, preferences",
+        "Define analysis results model: typed JSON schemas per analysis type",
+        "Write seed data scripts for dev/test environments"
+      ],
+      "dependencies": ["Architecture"],
+      "risks": [
+        "Schema changes late in development requiring expensive migrations",
+        "Incorrect index choices causing query performance issues at scale"
+      ]
+    },
+    {
+      "name": "Backend",
+      "priority": "P0",
+      "complexity": 7,
+      "effortDays": 10,
+      "tasks": [
+        "Set up FastAPI application structure with middleware, routers, dependency injection",
+        "Implement user authentication (JWT) and authorization (RBAC) endpoints",
+        "Build repository CRUD API: ingestion request, status polling, metadata retrieval",
+        "Implement Celery task queue for async repo ingestion and analysis jobs",
+        "Build Redis-backed rate limiter and job queue management",
+        "Implement webhook endpoints for GitHub event-driven re-indexing",
+        "Build file-level API: tree view, file content retrieval, diff generation",
+        "Implement search API across indexed repositories",
+        "Write integration tests for all API endpoints (pytest + httpx)"
+      ],
+      "dependencies": ["Database"],
+      "risks": [
+        "Async task pipeline complexity causing job starvation or deadlocks",
+        "API performance degradation under concurrent large-repo indexing requests"
+      ]
+    },
+    {
+      "name": "Repository Indexing",
+      "priority": "P0",
+      "complexity": 8,
+      "effortDays": 8,
+      "tasks": [
+        "Build GitHub API integration layer (Octokit-style client in Python)",
+        "Implement repo cloning and incremental fetch logic (shallow clone, ref discovery)",
+        "Build file parser: directory tree, language detection, dependency graph extraction",
+        "Implement chunking engine: code-aware splitting at function/class boundaries",
+        "Build metadata extractor: README, license, package.json/Cargo.toml parsing",
+        "Implement AST-based analysis for function signatures, imports, type references",
+        "Build embedding generator for code chunks using OpenCode Zen API",
+        "Implement vector store integration for semantic code search",
+        "Write indexing pipeline tests: fixture repos, edge cases (empty, monorepos, binaries)"
+      ],
+      "dependencies": ["Backend"],
+      "risks": [
+        "Very large repos (monorepos, 100k+ files) causing timeouts or OOM",
+        "Language detection and parser edge cases for exotic or generated code"
+      ]
+    },
+    {
+      "name": "AI Provider",
+      "priority": "P0",
+      "complexity": 6,
+      "effortDays": 6,
+      "tasks": [
+        "Integrate OpenCode Zen API client with retry, fallback, circuit-breaker logic",
+        "Implement request batching and queue management for AI API calls",
+        "Build token usage tracking and cost attribution per user/repo/session",
+        "Implement response streaming support for real-time agent interactions",
+        "Build caching layer: identical prompt responses cached in Redis with TTL",
+        "Implement rate-limit adherence and proactive throttling",
+        "Build provider health monitoring and alerting (latency, error rates, quota)",
+        "Write integration tests with mocked API responses and real API smoke tests"
+      ],
+      "dependencies": ["Backend"],
+      "risks": [
+        "OpenCode Zen API availability or latency SLAs not meeting requirements",
+        "Cost overruns from unbounded AI token consumption per session"
+      ]
+    },
+    {
+      "name": "Prompt System",
+      "priority": "P0",
+      "complexity": 5,
+      "effortDays": 5,
+      "tasks": [
+        "Design prompt template engine with variable injection and context window management",
+        "Build system prompt catalog: code review, architecture analysis, bug detection, refactoring",
+        "Implement dynamic context assembly: repo structure, file content, user query, history",
+        "Build context window optimizer: smart truncation, relevance scoring, priority ordering",
+        "Implement few-shot example management: per-analysis-type example selection",
+        "Build prompt versioning system for A/B testing and iteration",
+        "Implement output parser: structured response extraction (JSON, code blocks, markdown)",
+        "Write prompt effectiveness evaluation harness with regression tests"
+      ],
+      "dependencies": ["AI Provider"],
+      "risks": [
+        "Prompt quality inconsistency across different repo types and languages",
+        "Context window limits causing loss of critical repo context for large analyses"
+      ]
+    },
+    {
+      "name": "Frontend Dashboard",
+      "priority": "P0",
+      "complexity": 6,
+      "effortDays": 8,
+      "tasks": [
+        "Set up Next.js project with TypeScript, Tailwind, shadcn/ui component library",
+        "Implement authentication UI: login page, OAuth callback, session management",
+        "Build main dashboard layout: sidebar navigation, header, responsive grid",
+        "Implement repository search and onboarding wizard (paste URL, configure, analyze)",
+        "Build activity feed component: recent analyses, status updates, notifications",
+        "Implement user settings page: API keys, preferences, billing info",
+        "Build real-time status indicators for in-progress indexing and analysis jobs",
+        "Implement error state handling, loading skeletons, empty state illustrations",
+        "Write unit tests (vitest) and component tests (testing-library) for all pages"
+      ],
+      "dependencies": ["Architecture"],
+      "risks": [
+        "API contract drift between frontend expectations and backend delivery",
+        "Complex state management across real-time job status pages"
+      ]
+    },
+    {
+      "name": "Repository Explorer",
+      "priority": "P1",
+      "complexity": 7,
+      "effortDays": 7,
+      "tasks": [
+        "Build file tree explorer component with virtual scrolling for large repos",
+        "Implement syntax-highlighted code viewer with line-by-line annotation support",
+        "Build dependency graph visualization (D3/Recharts) for package and module deps",
+        "Implement side-by-side diff viewer for PRs and branch comparisons",
+        "Build code search UI with filters: file type, path, language, symbol type",
+        "Implement branch and commit selector components",
+        "Build contributor analytics panel: commit frequency, authorship, churn metrics",
+        "Write integration tests for all explorer components with fixture repos"
+      ],
+      "dependencies": ["Frontend Dashboard"],
+      "risks": [
+        "Performance issues rendering very large file trees and source files in browser",
+        "Complex drag-and-file and selection UX for multi-file operations"
+      ]
+    },
+    {
+      "name": "Agent Dashboard",
+      "priority": "P1",
+      "complexity": 8,
+      "effortDays": 10,
+      "tasks": [
+        "Build conversational AI chat interface with streaming response rendering",
+        "Implement analysis request form: analysis type, scope, parameters, priority",
+        "Build agent session management: history, save/load, branching conversations",
+        "Implement real-time results display: code annotations, issue lists, diff suggestions",
+        "Build analysis report viewer with categorized findings and severity filters",
+        "Implement agent configuration panel: model selection, prompt overrides, context settings",
+        "Build multi-turn agent interaction with follow-up question support",
+        "Implement code suggestion apply/reject workflow with git integration preview",
+        "Write E2E tests for full agent interaction flow (Cypress/Playwright)"
+      ],
+      "dependencies": ["Prompt System", "Frontend Dashboard"],
+      "risks": [
+        "Streaming response complexity causing UI stutter or missed updates",
+        "Agent hallucination risks requiring strict output validation layers"
+      ]
+    },
+    {
+      "name": "Reports",
+      "priority": "P1",
+      "complexity": 5,
+      "effortDays": 5,
+      "tasks": [
+        "Design report template system with configurable sections and branding",
+        "Build PDF report generator (WeasyPrint or puppeteer-based)",
+        "Implement export formats: PDF, Markdown, JSON, CSV",
+        "Build scheduled report delivery: cron-based email or webhook dispatch",
+        "Implement comparative reports: diff between branches, commits, or time periods",
+        "Build trend analysis charts: code quality metrics over time",
+        "Write report rendering tests with snapshot-based approval tests"
+      ],
+      "dependencies": ["Agent Dashboard"],
+      "risks": [
+        "PDF rendering fidelity across different report configurations and languages",
+        "Large report generation causing memory pressure on server"
+      ]
+    },
+    {
+      "name": "Testing",
+      "priority": "P0",
+      "complexity": 4,
+      "effortDays": 6,
+      "tasks": [
+        "Set up pytest with conftest fixtures, factories, and coverage reporting",
+        "Set up vitest with React Testing Library for frontend unit tests",
+        "Implement API integration test suite with test database and mock Redis",
+        "Build E2E test suite (Playwright) covering critical user journeys",
+        "Implement load testing suite (locust or k6) for indexing and analysis endpoints",
+        "Set up CI gate: 80% coverage minimum, all tests pass before merge",
+        "Build test fixture factory for generating realistic repo data",
+        "Implement mutation testing for core domain logic (mutmut or stryker)"
+      ],
+      "dependencies": ["Backend", "Frontend Dashboard"],
+      "risks": [
+        "Flaky tests from async job queue timing in integration suite",
+        "Test environment parity issues with CI vs local dev"
+      ]
+    },
+    {
+      "name": "Optimization",
+      "priority": "P2",
+      "complexity": 6,
+      "effortDays": 5,
+      "tasks": [
+        "Profile backend performance hotspots (cProfile, py-spy) and optimize",
+        "Implement response caching strategy: HTTP caching, Redis query cache, CDN edge cache",
+        "Optimize database queries: index tuning, query plan analysis, N+1 elimination",
+        "Implement frontend bundle optimization: code splitting, lazy loading, tree shaking",
+        "Build CDN asset pipeline: image optimization, font subsetting, preload strategy",
+        "Implement pagination and infinite scroll for large result sets",
+        "Optimize CI pipeline: parallel job execution, cache layers, skip-duplicate detection"
+      ],
+      "dependencies": ["Testing", "Reports"],
+      "risks": [
+        "Premature optimization on non-bottleneck paths wasting effort",
+        "Caching invalidation complexity leading to stale data serving"
+      ]
+    },
+    {
+      "name": "Documentation",
+      "priority": "P1",
+      "complexity": 3,
+      "effortDays": 4,
+      "tasks": [
+        "Write API reference documentation with OpenAPI-generated docs and usage examples",
+        "Write developer setup guide: local dev environment, prerequisites, configuration",
+        "Write deployment guide: Docker Compose, Kubernetes, environment variables",
+        "Write user documentation: integration guide, analysis types, troubleshooting FAQ",
+        "Write contribution guidelines: PR process, coding standards, review checklist",
+        "Build interactive API playground (Swagger UI or Scalar)",
+        "Write runbooks: incident response, backup/restore, scaling procedures"
+      ],
+      "dependencies": ["Optimization"],
+      "risks": [
+        "Documentation drift from implementation as codebase evolves",
+        "Insufficient depth for onboarding new developers effectively"
+      ]
+    }
+  ],
+  "totalEffortDays": 86,
+  "criticalPath": [
+    "Planning",
+    "Architecture",
+    "Database",
+    "Backend",
+    "Repository Indexing",
+    "AI Provider",
+    "Prompt System",
+    "Agent Dashboard",
+    "Reports",
+    "Optimization",
+    "Documentation"
+  ],
+  "riskSummary": "Highest risk in Repository Indexing (very large repos, language edge cases) and Agent Dashboard (streaming UX, hallucination). AI Provider dependency on external OpenCode Zen API creates availability and cost risks. Parallel-safe: Frontend Dashboard + Repository Explorer can run alongside Backend after Architecture. Total: 86 person-days across 14 milestones. 8 P0, 5 P1, 1 P2."
+}
