@@ -1,0 +1,85 @@
+{
+  "verdict": "REQUIRES CHANGES",
+  "findings": [
+    {
+      "severity": "critical",
+      "finding": "DELETE /repositories/{repo_id} returns 204 for nonexistent repos — GitService.delete_repository silently skips missing, no 404 raised",
+      "file": "backend/app/api/repositories.py"
+    },
+    {
+      "severity": "critical",
+      "finding": "File tree GET /repositories/{repo_id}/files loads ALL FileNode rows unbounded — OOM vector for repos with 10k+ files",
+      "file": "backend/app/api/files.py"
+    },
+    {
+      "severity": "critical",
+      "finding": "content_hash uses Python built-in hash() which is salted per-process — same file content yields different hash after restart, breaks cache dedup",
+      "file": "backend/app/services/indexer.py"
+    },
+    {
+      "severity": "high",
+      "finding": "updated_at onupdate=datetime.utcnow is naive datetime combined with DateTime(timezone=True) — fails at insert under asyncpg",
+      "file": "backend/app/models/repository.py"
+    },
+    {
+      "severity": "high",
+      "finding": "analysis_module_results table is dead schema — never written or read by any code path, redundant with agent_runs table",
+      "file": "backend/app/models/analysis.py"
+    },
+    {
+      "severity": "high",
+      "finding": "file_nodes has no UNIQUE(repository_id, path) constraint — duplicate paths possible from multiple index runs or race conditions",
+      "file": "backend/alembic/versions/001_initial_schema.py"
+    },
+    {
+      "severity": "high",
+      "finding": "AgentOrchestrator.run_analysis uses shared DB session across concurrent asyncio.gather tasks — SQLAlchemy async sessions are not thread-safe for parallel access",
+      "file": "backend/app/services/agent_orchestrator.py"
+    },
+    {
+      "severity": "high",
+      "finding": "IndexerService reads every file content via read_bytes() into memory serially — 100k files * 1MB average = 100GB peak memory",
+      "file": "backend/app/services/indexer.py"
+    },
+    {
+      "severity": "high",
+      "finding": "Go import regex r'import\\s+[\\(]?[\\s\\S]*?[\"]([^\"]+)[\"]' uses greedy [\\s\\S]*? with DOTALL not set — re.MULTILINE doesn't enable DOTALL, so [\\s\\S] matches newlines but the lazy quantifier around bulk imports fails on multi-line import blocks",
+      "file": "backend/app/services/indexer.py"
+    },
+    {
+      "severity": "medium",
+      "finding": "repo_schema.py analysis_id typed as str not uuid.UUID — loses FastAPI path validation",
+      "file": "backend/app/api/reports.py"
+    },
+    {
+      "severity": "medium",
+      "finding": "get_findings and get_agents return hand-rolled dicts instead of existing FindingResponse/AgentRunResponse schemas",
+      "file": "backend/app/api/analysis.py"
+    },
+    {
+      "severity": "medium",
+      "finding": "AnalysisModuleResult model uses JSON column for findings but Finding table already stores individual findings — dual storage, inconsistent",
+      "file": "backend/app/models/analysis.py"
+    },
+    {
+      "severity": "medium",
+      "finding": "No database indexes on analysis_module_results.analysis_id or findings.category — report filtering queries scan tables",
+      "file": "backend/alembic/versions/001_initial_schema.py"
+    },
+    {
+      "severity": "medium",
+      "finding": "rglob('*') walks directories breadth-first but SKIP_DIRS check only skips after computing rel_path.parts — still stat() and iterate ignored dir contents",
+      "file": "backend/app/services/indexer.py"
+    },
+    {
+      "severity": "low",
+      "finding": "Dockerfile extension .dockerfile absent from LANGUAGE_MAP — valid Dockerfiles get 'unknown' language",
+      "file": "backend/app/services/indexer.py"
+    },
+    {
+      "severity": "low",
+      "finding": "Provider global singleton _provider never closed — httpx.AsyncClient connections leak on app reload",
+      "file": "backend/app/providers/base.py"
+    }
+  ]
+}
