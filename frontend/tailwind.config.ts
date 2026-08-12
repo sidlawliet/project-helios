@@ -18,10 +18,15 @@ const config: Config = {
           900: "#1f288e",
           950: "#131856",
         },
+        brand: {
+          black: "#050505",
+          white: "#f8f9fa",
+          accent: "#22c55e", // subtle emerald tint for accent
+        },
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "monospace"],
+        sans: ["Geist", "system-ui", "sans-serif"],
+        mono: ["Geist Mono", "monospace"],
       },
       animation: {
         "pulse-slow": "pulse 3s ease-in-out infinite",

@@ -2,65 +2,62 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap');
 
 @layer base {
   body {
-    @apply bg-gray-950 text-gray-100 antialiased;
+    @apply bg-[#050505] text-[#f8f9fa] antialiased selection:bg-brand-accent/20;
+    font-feature-settings: "rlig" 1, "calt" 1;
   }
 
   :root {
-    --primary: #3b5fff;
-    --primary-light: #6388ff;
-    --primary-dark: #2230e0;
-    --accent: #7c3aed;
+    --primary: #22c55e;
+    --primary-light: #4ade80;
+    --primary-dark: #16a34a;
+    --accent: #22c55e;
     --success: #22c55e;
     --warning: #f59e0b;
     --danger: #ef4444;
-    --surface: #1e1b4b;
-    --surface-light: #2e2a6e;
+    --surface: #0a0a0a;
+    --surface-light: #121212;
   }
 }
 
 @layer components {
-  .glass-panel {
-    @apply bg-gray-900/60 backdrop-blur-xl border border-gray-800/50 rounded-xl shadow-lg;
+  /* Double Bezel Architecture */
+  .double-bezel {
+    @apply bg-white/5 border border-white/10 rounded-[2rem] p-2 relative overflow-hidden;
   }
-
-  .gradient-text {
-    @apply bg-gradient-to-r from-helios-400 via-purple-400 to-pink-400 bg-clip-text text-transparent;
-  }
-
-  .btn-primary {
-    @apply px-6 py-3 bg-gradient-to-r from-helios-500 to-purple-600 text-white font-semibold rounded-xl
-           hover:from-helios-400 hover:to-purple-500 transition-all duration-200
-           shadow-lg shadow-helios-500/25 hover:shadow-helios-500/40
-           disabled:opacity-50 disabled:cursor-not-allowed;
-  }
-
-  .btn-secondary {
-    @apply px-6 py-3 bg-gray-800 text-gray-200 font-medium rounded-xl
-           hover:bg-gray-700 transition-all duration-200 border border-gray-700;
-  }
-
-  .card {
-    @apply glass-panel p-6 transition-all duration-200 hover:border-gray-700/80;
+  
+  .double-bezel-inner {
+    @apply bg-[#050505] rounded-[calc(2rem-0.5rem)] h-full w-full shadow-[inset_0_1px_1px_rgba(255,255,255,0.1)] relative;
   }
 
   .badge-success {
-    @apply px-2 py-0.5 text-xs font-medium rounded-full bg-green-500/10 text-green-400 border border-green-500/20;
+    @apply px-3 py-1 text-[10px] uppercase tracking-[0.2em] font-medium rounded-full bg-green-500/10 text-green-400 border border-green-500/20;
   }
 
   .badge-warning {
-    @apply px-2 py-0.5 text-xs font-medium rounded-full bg-yellow-500/10 text-yellow-400 border border-yellow-500/20;
+    @apply px-3 py-1 text-[10px] uppercase tracking-[0.2em] font-medium rounded-full bg-yellow-500/10 text-yellow-400 border border-yellow-500/20;
   }
 
   .badge-danger {
-    @apply px-2 py-0.5 text-xs font-medium rounded-full bg-red-500/10 text-red-400 border border-red-500/20;
+    @apply px-3 py-1 text-[10px] uppercase tracking-[0.2em] font-medium rounded-full bg-red-500/10 text-red-400 border border-red-500/20;
   }
 
   .badge-info {
-    @apply px-2 py-0.5 text-xs font-medium rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20;
+    @apply px-3 py-1 text-[10px] uppercase tracking-[0.2em] font-medium rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20;
+  }
+}
+
+@layer utilities {
+  .ease-spring {
+    transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .bg-grid-white {
+    background-size: 40px 40px;
+    background-image: linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
   }
 }
 
@@ -68,8 +65,8 @@
   width: 6px;
 }
 ::-webkit-scrollbar-track {
-  @apply bg-gray-950;
+  @apply bg-[#050505];
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-gray-700 rounded-full hover:bg-gray-600;
+  @apply bg-white/10 rounded-full hover:bg-white/20;
 }

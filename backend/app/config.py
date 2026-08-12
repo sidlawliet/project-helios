@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://helios:helios_secret@localhost:5432/helios"
 
+    # CORS
+    CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://frontend:3000"]
+
     # Redis
     REDIS_URL: str = "redis://localhost:6379/0"
 
