@@ -34,6 +34,6 @@ services:
       - key: REPO_STORAGE_PATH
         value: /tmp/helios/repos
       - key: CORS_ORIGINS
-        value: '["http://localhost:3000"]'
+        value: '["https://project-helios-ebon.vercel.app","http://localhost:3000"]'
       - key: DEBUG
         value: "false"
