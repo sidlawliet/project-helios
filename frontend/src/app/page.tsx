@@ -10,6 +10,7 @@ const EASE_SPRING = [0.32, 0.72, 0, 1];
 export default function Home() {
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
+  const [stageLabel, setStageLabel] = useState("Initializing");
   const [analysisId, setAnalysisId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -18,8 +19,10 @@ export default function Home() {
       const res = await fetch(`/api/v1/repositories/${repoId}`);
       if (!res.ok) return false;
       const data = await res.json();
+      if (data.status === "cloning") setStageLabel("Cloning repository...");
+      else if (data.status === "indexing") setStageLabel("Indexing codebase...");
       if (data.status === "ready" || data.status === "error") return data.status === "ready";
-      await new Promise((r) => setTimeout(r, 2000));
+      await new Promise((r) => setTimeout(r, 1200));
     }
     return false;
   };
@@ -29,6 +32,7 @@ export default function Home() {
     if (!url.trim()) return;
 
     setLoading(true);
+    setStageLabel("Registering repository...");
     setError(null);
     try {
       const res = await fetch("/api/v1/repositories", {
@@ -47,6 +51,7 @@ export default function Home() {
       const ready = await pollUntilReady(data.id);
       if (!ready) throw new Error("Repository clone or indexing failed");
 
+      setStageLabel("Deploying AI team...");
       const analysisRes = await fetch("/api/v1/analyses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -180,7 +185,7 @@ export default function Home() {
                   {loading ? (
                     <span className="flex items-center gap-2">
                       <span className="w-4 h-4 border-2 border-[#050505]/20 border-t-[#050505] rounded-full animate-spin" />
-                      Initializing
+                      {stageLabel}
                     </span>
                   ) : (
                     <>

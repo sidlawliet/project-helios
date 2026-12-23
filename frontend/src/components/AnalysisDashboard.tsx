@@ -26,6 +26,8 @@ export default function AnalysisDashboard({
   const [agents, setAgents] = useState<AgentStatus[]>([]);
   const [activeTab, setActiveTab] = useState("overview");
   const [loading, setLoading] = useState(true);
+  const [displayProgress, setDisplayProgress] = useState(0);
+  const [agentDisplayPct, setAgentDisplayPct] = useState<Record<string, number>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -51,7 +53,7 @@ export default function AnalysisDashboard({
         if (cancelled) return;
         setAnalysis(data);
 
-        if (data.status === "completed" || data.status === "running") {
+        if (data.status === "completed" || data.status === "running" || data.status === "queued") {
           await fetchAgents();
         }
 
@@ -66,13 +68,61 @@ export default function AnalysisDashboard({
     };
 
     check();
-    intervalId = setInterval(check, 2000);
+    intervalId = setInterval(check, 1200);
 
     return () => {
       cancelled = true;
       clearInterval(intervalId);
     };
   }, [analysisId]);
+
+  const isComplete = analysis?.status === "completed";
+  const isRunning =
+    analysis?.status === "running" || analysis?.status === "queued";
+
+  useEffect(() => {
+    if (isComplete) {
+      setDisplayProgress(100);
+      setAgentDisplayPct((prev) => {
+        const next = { ...prev };
+        for (const a of agents) next[a.role] = 100;
+        return next;
+      });
+      return;
+    }
+
+    if (!isRunning) return;
+
+    const tick = () => {
+      const realOverall = Math.round((analysis?.overall_progress || 0) * 100);
+      setDisplayProgress((prev) => {
+        const floor = Math.max(prev, realOverall, 3);
+        if (floor >= 94) return floor;
+        const step = Math.max(0.6, (94 - floor) * 0.035);
+        return Math.min(94, Math.round((floor + step) * 10) / 10);
+      });
+
+      setAgentDisplayPct((prev) => {
+        const next = { ...prev };
+        for (const a of agents) {
+          if (a.status === "completed") {
+            next[a.role] = 100;
+          } else if (a.status === "running") {
+            const floor = Math.max(prev[a.role] || 0, a.progress_pct || 0, 8);
+            const step = Math.max(0.8, (92 - floor) * 0.04);
+            next[a.role] = Math.min(92, Math.round((floor + step) * 10) / 10);
+          } else {
+            next[a.role] = Math.max(prev[a.role] || 0, a.progress_pct || 0);
+          }
+        }
+        return next;
+      });
+    };
+
+    tick();
+    const timer = setInterval(tick, 300);
+    return () => clearInterval(timer);
+  }, [isComplete, isRunning, analysis?.overall_progress, agents]);
 
   if (loading) {
     return (
@@ -87,10 +137,6 @@ export default function AnalysisDashboard({
       </div>
     );
   }
-
-  const isComplete = analysis?.status === "completed";
-  const isRunning =
-    analysis?.status === "running" || analysis?.status === "queued";
 
   const getAgentIcon = (role: string) => {
     switch (role) {
@@ -190,7 +236,7 @@ export default function AnalysisDashboard({
                   },
                   {
                     label: "Progress",
-                    value: isComplete ? "100%" : Math.round((analysis?.overall_progress || 0) * 100) + "%",
+                    value: isComplete ? "100%" : `${Math.round(displayProgress)}%`,
                     icon: <Graph size={20} />,
                     span: "col-span-12 md:col-span-3",
                   },
@@ -228,16 +274,23 @@ export default function AnalysisDashboard({
               {isRunning && (
                 <div className="double-bezel">
                   <div className="double-bezel-inner p-8 md:p-12">
-                    <div className="flex items-center justify-between mb-6">
+                    <div className="flex items-center justify-between mb-3">
                       <h3 className="font-semibold text-lg tracking-tight">Analysis Execution</h3>
-                      <span className="text-sm font-mono text-white/40">{Math.round((analysis?.overall_progress || 0) * 100)}%</span>
+                      <span className="text-sm font-mono text-brand-accent">{Math.round(displayProgress)}%</span>
                     </div>
-                    <div className="relative h-[2px] bg-white/5 rounded-full overflow-hidden w-full">
+                    <p className="text-xs text-white/40 mb-6 font-mono">
+                      {displayProgress < 25
+                        ? "Preparing repository context and file tree..."
+                        : displayProgress < 65
+                        ? "4 specialized AI engineers inspecting architecture, code, security & performance..."
+                        : "Synthesizing findings and generating recommendations..."}
+                    </p>
+                    <div className="relative h-[3px] bg-white/5 rounded-full overflow-hidden w-full">
                       <motion.div
-                        className="absolute inset-y-0 left-0 bg-white"
+                        className="absolute inset-y-0 left-0 bg-brand-accent"
                         initial={{ width: "0%" }}
-                        animate={{ width: `${Math.round((analysis?.overall_progress || 0) * 100)}%` }}
-                        transition={{ duration: 0.8, ease: EASE_SPRING }}
+                        animate={{ width: `${Math.round(displayProgress)}%` }}
+                        transition={{ duration: 0.4, ease: "easeOut" }}
                       />
                     </div>
                   </div>
@@ -339,9 +392,9 @@ export default function AnalysisDashboard({
                               className={`absolute inset-y-0 left-0 ${agent?.status === 'completed' ? 'bg-brand-accent' : 'bg-white'}`}
                               initial={{ width: "0%" }}
                               animate={{
-                                width: agent ? `${agent.progress_pct}%` : "0%",
+                                width: `${Math.round(agentDisplayPct[role] ?? agent?.progress_pct ?? 0)}%`,
                               }}
-                              transition={{ duration: 1, ease: EASE_SPRING }}
+                              transition={{ duration: 0.4, ease: "easeOut" }}
                             />
                           </div>
                           <div className="flex justify-between text-xs font-mono text-white/40 uppercase tracking-wider">
@@ -349,7 +402,7 @@ export default function AnalysisDashboard({
                               {agent?.status === "completed"
                                 ? "Finalized"
                                 : agent?.status === "running"
-                                ? "Executing..."
+                                ? `Analyzing ${Math.round(agentDisplayPct[role] ?? agent?.progress_pct ?? 0)}%`
                                 : "Awaiting"}
                             </span>
                             {agent?.findings_count ? (

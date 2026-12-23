@@ -57,15 +57,22 @@ async def get_analysis(
     )
     agents = agent_result.scalars().all()
 
-    # Calculate total findings
+    # Calculate total findings & live overall progress from agent runs
     total_findings = 0
     agents_completed = 0
+    progress_sum = 0
     for agent in agents:
         total_findings += agent.findings_count
+        progress_sum += agent.progress_pct or 0
         if agent.status == "completed":
             agents_completed += 1
 
     resp = AnalysisResponse.model_validate(analysis)
+    if analysis.status == AnalysisStatus.COMPLETED:
+        resp.overall_progress = 1.0
+    elif agents:
+        live_progress = round(progress_sum / (len(agents) * 100.0), 4)
+        resp.overall_progress = max(resp.overall_progress or 0.0, min(0.99, live_progress))
     resp.result_summary = resp.result_summary or {}
     resp.result_summary["total_findings"] = total_findings
     resp.result_summary["agents_completed"] = agents_completed

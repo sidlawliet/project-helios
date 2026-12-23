@@ -1,7 +1,11 @@
+import asyncio
+import os
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from app.config import settings
 from app.models.analysis import Analysis, AnalysisStatus, AgentRun, Finding
 from app.models.repository import Repository
 from app.models.file import FileNode
@@ -37,6 +41,7 @@ class AgentOrchestrator:
     async def run_analysis(self, analysis_id: uuid.UUID):
         """Execute all agents concurrently and aggregate results."""
         from app.dependencies import async_session_factory
+        from app.services.git_service import fetch_repo_to_dir
 
         # Phase 1: Mark as running (separate transaction, commit immediately)
         async with async_session_factory() as db:
@@ -44,28 +49,46 @@ class AgentOrchestrator:
             if not analysis or analysis.status != AnalysisStatus.QUEUED:
                 return
             analysis.status = AnalysisStatus.RUNNING
+            analysis.overall_progress = 0.05
             analysis.started_at = datetime.now(timezone.utc)
 
+            repo = await db.get(Repository, analysis.repository_id)
             result = await db.execute(
                 select(AgentRun).where(AgentRun.analysis_id == analysis_id)
             )
             agent_run_ids = [ar.id for ar in result.scalars().all()]
             await db.commit()
 
-        # Phase 2: Run agents sequentially (each in its own session)
-        results = []
-        total_agents = len(agent_run_ids)
-        for i, agent_run_id in enumerate(agent_run_ids):
+        # Pre-warm local repo directory once before launching concurrent agents
+        if repo:
+            local_path = repo.local_path or str(Path(settings.REPO_STORAGE_PATH) / str(repo.id))
+            if not os.path.isdir(local_path):
+                try:
+                    await fetch_repo_to_dir(repo.url, repo.branch or "main", Path(local_path))
+                except Exception:
+                    pass
+
+        async def _run_one(agent_run_id: uuid.UUID):
             async with async_session_factory() as session:
                 orch = AgentOrchestrator(session)
                 try:
                     await orch._run_agent(agent_run_id)
-                    results.append(None)
+                    await session.commit()
+                    return None
                 except Exception as e:
-                    results.append(e)
-                # Commit agent's work — flush() in _run_agent is not enough;
-                # session close on async-with exit rolls back otherwise.
-                await session.commit()
+                    await session.rollback()
+                    return e
+
+        # Phase 2: Run agents concurrently on Postgres, or sequentially on SQLite to avoid write locks
+        if settings.DATABASE_URL.startswith("sqlite"):
+            results = []
+            for ar_id in agent_run_ids:
+                results.append(await _run_one(ar_id))
+        else:
+            results = await asyncio.gather(
+                *[_run_one(ar_id) for ar_id in agent_run_ids],
+                return_exceptions=True,
+            )
 
         # Phase 3: Mark as completed (separate transaction)
         async with async_session_factory() as db:
@@ -78,15 +101,19 @@ class AgentOrchestrator:
                         found.status = "failed"
                         found.error_message = str(results[i])
                     else:
-                        # AgentRun doesn't exist yet — set it
-                        ar = AgentRun(id=agent_run_id, analysis_id=analysis.id, role="unknown", status="failed", error_message=str(results[i]))
+                        ar = AgentRun(
+                            id=agent_run_id,
+                            analysis_id=analysis.id,
+                            role="unknown",
+                            status="failed",
+                            error_message=str(results[i]),
+                        )
                         db.add(ar)
 
             analysis.status = AnalysisStatus.COMPLETED
             analysis.overall_progress = 1.0
             analysis.completed_at = datetime.now(timezone.utc)
 
-            # Build summary
             if agent_run_ids:
                 fres = await db.execute(
                     select(Finding).where(Finding.agent_run_id.in_(agent_run_ids))
@@ -98,35 +125,57 @@ class AgentOrchestrator:
             analysis.result_summary = {
                 "total_findings": len(all_findings),
                 "agents_completed": sum(
-                    1 for i, ar_id in enumerate(agent_run_ids)
+                    1 for i, _ in enumerate(agent_run_ids)
                     if i < len(results) and results[i] is None
                 ),
                 "agents_total": len(agent_run_ids),
             }
             await db.commit()
 
+    async def _commit_progress(self, agent_run: AgentRun, pct: int, status: str | None = None):
+        """Persist intermediate agent progress so polling clients see gradual updates."""
+        if status is not None:
+            agent_run.status = status
+        agent_run.progress_pct = max(agent_run.progress_pct or 0, pct)
+        for attempt in range(5):
+            try:
+                await self.db.commit()
+                return
+            except Exception as e:
+                if "database is locked" in str(e) and attempt < 4:
+                    await asyncio.sleep(0.3 * (attempt + 1))
+                    continue
+                raise
+
+    async def _progress_heartbeat(self, agent_run_id: uuid.UUID, stop_event: asyncio.Event):
+        """Increment progress smoothly on Postgres while waiting for the LLM call."""
+        from app.dependencies import async_session_factory
+
+        for target_pct in (48, 60, 72, 82, 88):
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=1.6)
+                return
+            except asyncio.TimeoutError:
+                pass
+            try:
+                async with async_session_factory() as hb_db:
+                    ar = await hb_db.get(AgentRun, agent_run_id)
+                    if not ar or ar.status != "running" or (ar.progress_pct or 0) >= target_pct:
+                        continue
+                    ar.progress_pct = target_pct
+                    await hb_db.commit()
+            except Exception:
+                pass
+
     async def _run_agent(self, agent_run_id: uuid.UUID):
         """Execute a single agent with AI provider."""
-        # Retry helper for SQLite locking
-        async def _flush_with_retry(session, max_retries=5):
-            for attempt in range(max_retries):
-                try:
-                    await session.flush()
-                    return
-                except Exception as e:
-                    if "database is locked" in str(e) and attempt < max_retries - 1:
-                        await asyncio.sleep(0.5 * (attempt + 1))
-                        continue
-                    raise
-
         agent_run = await self.db.get(AgentRun, agent_run_id)
         if not agent_run:
             return
 
         try:
-            agent_run.status = "running"
             agent_run.started_at = datetime.now(timezone.utc)
-            await _flush_with_retry(self.db)
+            await self._commit_progress(agent_run, 15, status="running")
 
             from app.providers.base import get_provider
             from app.agents.base import create_agent
@@ -147,11 +196,7 @@ class AgentOrchestrator:
             )
             files = file_result.scalars().all()
 
-            # Read file content for top files (re-fetch tarball if ephemeral /tmp is cold)
-            import os
-            from pathlib import Path
             from app.services.git_service import fetch_repo_to_dir
-            from app.config import settings
 
             local_path = repo.local_path or str(Path(settings.REPO_STORAGE_PATH) / str(repo.id))
             if not os.path.isdir(local_path):
@@ -187,8 +232,22 @@ class AgentOrchestrator:
                 "files": file_list,
             }
 
-            # Run the agent
-            result = await agent.analyze(context)
+            await self._commit_progress(agent_run, 35)
+
+            # Run the agent with gradual heartbeat updates while waiting on LLM
+            stop_event = asyncio.Event()
+            hb_task = None
+            if not settings.DATABASE_URL.startswith("sqlite"):
+                hb_task = asyncio.create_task(self._progress_heartbeat(agent_run_id, stop_event))
+
+            try:
+                result = await agent.analyze(context)
+            finally:
+                stop_event.set()
+                if hb_task is not None:
+                    await hb_task
+
+            await self._commit_progress(agent_run, 92)
 
             # Store findings
             for finding_data in result.get("findings", []):
@@ -211,7 +270,7 @@ class AgentOrchestrator:
             agent_run.progress_pct = 100
             agent_run.findings_count = len(result.get("findings", []))
             agent_run.completed_at = datetime.now(timezone.utc)
-            await _flush_with_retry(self.db)
+            await self.db.flush()
 
         except Exception as e:
             agent_run.status = "failed"
