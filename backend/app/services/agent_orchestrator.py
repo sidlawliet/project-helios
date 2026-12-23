@@ -147,14 +147,26 @@ class AgentOrchestrator:
             )
             files = file_result.scalars().all()
 
-            # Read file content for top files
+            # Read file content for top files (re-fetch tarball if ephemeral /tmp is cold)
             import os
+            from pathlib import Path
+            from app.services.git_service import fetch_repo_to_dir
+            from app.config import settings
+
+            local_path = repo.local_path or str(Path(settings.REPO_STORAGE_PATH) / str(repo.id))
+            if not os.path.isdir(local_path):
+                try:
+                    await fetch_repo_to_dir(repo.url, repo.branch or "main", Path(local_path))
+                    repo.local_path = local_path
+                except Exception:
+                    pass
+
             file_list = []
             for f in files[:30]:
                 content = ""
-                if repo.local_path:
+                if local_path:
                     try:
-                        fpath = os.path.join(repo.local_path, f.path)
+                        fpath = os.path.join(local_path, f.path)
                         with open(fpath, "r", encoding="utf-8", errors="replace") as fh:
                             lines = fh.readlines()
                             content = "".join(lines[:200])

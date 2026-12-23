@@ -1,6 +1,5 @@
 import uuid
-import asyncio
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_db
 from app.schemas.repository import RepositoryCreate, RepositoryResponse, RepositoryListResponse
@@ -9,11 +8,10 @@ from app.services.git_service import GitService
 router = APIRouter()
 
 
-_REPO_TASKS = set()
-
 @router.post("", response_model=RepositoryResponse, status_code=202)
 async def create_repository(
     payload: RepositoryCreate,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     """Register a GitHub repository for analysis."""
@@ -28,9 +26,8 @@ async def create_repository(
         async with _asf() as sess:
             svc = _GS(sess)
             await svc.clone_and_index(repo_id)
-        _REPO_TASKS.discard(task)
-    task = asyncio.ensure_future(_clone())
-    _REPO_TASKS.add(task)
+
+    background_tasks.add_task(_clone)
 
     return RepositoryResponse.model_validate(repo)
 

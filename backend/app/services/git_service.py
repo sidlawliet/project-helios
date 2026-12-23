@@ -1,14 +1,86 @@
-import uuid
+import io
 import os
+import re
 import shutil
+import tarfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
-from git import Repo
 from app.config import settings
 from app.models.repository import Repository, RepoStatus
 from app.services.indexer import IndexerService
+
+_GITHUB_RE = re.compile(r"^https?://(?:www\.)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$")
+
+
+async def fetch_repo_to_dir(url: str, branch: str, dest_dir: Path) -> tuple[str | None, str | None]:
+    """Populate dest_dir with repo contents via GitHub tarball (no git binary required) or git clone."""
+    if dest_dir.exists():
+        shutil.rmtree(str(dest_dir), ignore_errors=True)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    match = _GITHUB_RE.match(url.strip())
+    if match:
+        owner, repo_name = match.groups()
+        candidates = [
+            f"https://codeload.github.com/{owner}/{repo_name}/tar.gz/refs/heads/{branch}",
+            f"https://codeload.github.com/{owner}/{repo_name}/tar.gz/HEAD",
+        ]
+        async with httpx.AsyncClient(follow_redirects=True, timeout=45.0) as client:
+            tar_bytes: bytes | None = None
+            for tar_url in candidates:
+                resp = await client.get(tar_url)
+                if resp.status_code == 200:
+                    tar_bytes = resp.content
+                    break
+            if tar_bytes is None:
+                raise RuntimeError(f"Failed to download repository archive from GitHub ({url})")
+
+            with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
+                dest_resolved = dest_dir.resolve()
+                for member in tf.getmembers():
+                    if not member.isfile():
+                        continue
+                    parts = Path(member.name).parts
+                    if len(parts) <= 1:
+                        continue
+                    rel = Path(*parts[1:])
+                    if rel.is_absolute() or ".." in rel.parts:
+                        continue
+                    target = (dest_dir / rel).resolve()
+                    if not str(target).startswith(str(dest_resolved)):
+                        continue
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    src = tf.extractfile(member)
+                    if src is not None:
+                        with src, open(target, "wb") as out:
+                            shutil.copyfileobj(src, out)
+
+            commit_sha: str | None = None
+            try:
+                api_resp = await client.get(
+                    f"https://api.github.com/repos/{owner}/{repo_name}/commits/{branch}",
+                    headers={"Accept": "application/vnd.github+json"},
+                    timeout=5.0,
+                )
+                if api_resp.status_code == 200:
+                    commit_sha = api_resp.json().get("sha")
+            except Exception:
+                pass
+            return commit_sha, branch
+
+    if shutil.which("git"):
+        os.environ.setdefault("GIT_PYTHON_REFRESH", "quiet")
+        from git import Repo
+        cloned = Repo.clone_from(url, str(dest_dir), depth=1)
+        sha = cloned.head.commit.hexsha if cloned.head and cloned.head.is_valid() else None
+        active_branch = cloned.active_branch.name if cloned.active_branch else branch
+        return sha, active_branch
+
+    raise RuntimeError("Repository must be a public GitHub URL when git is unavailable")
 
 
 class GitService:
@@ -39,16 +111,12 @@ class GitService:
                 await session.flush()
 
                 clone_path = Path(settings.REPO_STORAGE_PATH) / str(repo_id)
-                if clone_path.exists():
-                    shutil.rmtree(str(clone_path))
-                clone_path.mkdir(parents=True, exist_ok=True)
-
-                cloned = Repo.clone_from(repo.url, str(clone_path), depth=1)
+                commit_sha, default_branch = await fetch_repo_to_dir(repo.url, repo.branch or "main", clone_path)
                 repo.local_path = str(clone_path)
-                if cloned.head and cloned.head.is_valid():
-                    repo.commit_sha = cloned.head.commit.hexsha
-                if cloned.active_branch:
-                    repo.default_branch = cloned.active_branch.name
+                if commit_sha:
+                    repo.commit_sha = commit_sha
+                if default_branch:
+                    repo.default_branch = default_branch
                 repo.status = RepoStatus.INDEXING
                 await session.flush()
 

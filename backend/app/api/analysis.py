@@ -1,10 +1,5 @@
-# Track background tasks so they aren't garbage collected
-_BACKGROUND_TASKS = set()
-_asf = None
-
 import uuid
-import asyncio
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_
 from collections import defaultdict
@@ -21,6 +16,7 @@ router = APIRouter()
 @router.post("", response_model=AnalysisResponse, status_code=202)
 async def trigger_analysis(
     payload: AnalysisTrigger,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     """Trigger a full multi-agent analysis of a repository.
@@ -36,9 +32,8 @@ async def trigger_analysis(
         async with _asf() as sess:
             o = AgentOrchestrator(sess)
             await o.run_analysis(analysis_id)
-        _BACKGROUND_TASKS.discard(task)
-    task = asyncio.ensure_future(_run())
-    _BACKGROUND_TASKS.add(task)
+
+    background_tasks.add_task(_run)
 
     # Re-fetch latest status
     await db.refresh(analysis)

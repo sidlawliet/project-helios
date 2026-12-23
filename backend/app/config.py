@@ -1,3 +1,4 @@
+import os
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from typing import Optional
@@ -10,7 +11,11 @@ class Settings(BaseSettings):
     DEBUG: bool = False
 
     # Database
-    DATABASE_URL: str = "postgresql+asyncpg://helios:helios_secret@localhost:5432/helios"
+    DATABASE_URL: str = (
+        "sqlite+aiosqlite:////tmp/helios.db"
+        if os.environ.get("VERCEL")
+        else "postgresql+asyncpg://helios:helios_secret@localhost:5432/helios"
+    )
 
     # CORS
     CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://frontend:3000"]
@@ -20,9 +25,11 @@ class Settings(BaseSettings):
     def normalize_database_url(cls, value: str) -> str:
         if isinstance(value, str):
             if value.startswith("postgres://"):
-                return "postgresql+asyncpg://" + value[len("postgres://"):]
-            if value.startswith("postgresql://"):
-                return "postgresql+asyncpg://" + value[len("postgresql://"):]
+                value = "postgresql+asyncpg://" + value[len("postgres://"):]
+            elif value.startswith("postgresql://"):
+                value = "postgresql+asyncpg://" + value[len("postgresql://"):]
+            if value.startswith("postgresql+asyncpg://"):
+                value = value.replace("sslmode=", "ssl=").replace("&channel_binding=require", "").replace("?channel_binding=require&", "?").replace("?channel_binding=require", "")
         return value
 
     @field_validator("CORS_ORIGINS", mode="before")
