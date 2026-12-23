@@ -79,28 +79,35 @@ class AgentOrchestrator:
                     await session.rollback()
                     return e
 
-        # Phase 2: Run agents concurrently on Postgres, or sequentially on SQLite to avoid write locks
-        if settings.DATABASE_URL.startswith("sqlite"):
-            results = []
-            for ar_id in agent_run_ids:
-                results.append(await _run_one(ar_id))
-        else:
-            results = await asyncio.gather(
+        # Phase 2: Run agents concurrently on Postgres (with timeout guard), or sequentially on SQLite
+        async def _execute_agents():
+            if settings.DATABASE_URL.startswith("sqlite"):
+                out = []
+                for ar_id in agent_run_ids:
+                    out.append(await _run_one(ar_id))
+                return out
+            return await asyncio.gather(
                 *[_run_one(ar_id) for ar_id in agent_run_ids],
                 return_exceptions=True,
             )
 
-        # Phase 3: Mark as completed (separate transaction)
+        timed_out = False
+        try:
+            results = await asyncio.wait_for(_execute_agents(), timeout=240.0)
+        except asyncio.TimeoutError:
+            timed_out = True
+            results = [TimeoutError("Analysis exceeded 240s execution budget") for _ in agent_run_ids]
+
+        # Phase 3: Mark as completed or failed (separate transaction)
         async with async_session_factory() as db:
             analysis = await db.get(Analysis, analysis_id)
-            # Record per-agent failures
             for i, agent_run_id in enumerate(agent_run_ids):
                 if i < len(results) and isinstance(results[i], Exception):
                     found = await db.get(AgentRun, agent_run_id)
-                    if found:
+                    if found and found.status != "completed":
                         found.status = "failed"
                         found.error_message = str(results[i])
-                    else:
+                    elif not found:
                         ar = AgentRun(
                             id=agent_run_id,
                             analysis_id=analysis.id,
@@ -110,8 +117,12 @@ class AgentOrchestrator:
                         )
                         db.add(ar)
 
-            analysis.status = AnalysisStatus.COMPLETED
-            analysis.overall_progress = 1.0
+            if timed_out:
+                analysis.status = AnalysisStatus.FAILED
+                analysis.error_message = "Analysis timed out"
+            else:
+                analysis.status = AnalysisStatus.COMPLETED
+                analysis.overall_progress = 1.0
             analysis.completed_at = datetime.now(timezone.utc)
 
             if agent_run_ids:
@@ -206,15 +217,17 @@ class AgentOrchestrator:
                 except Exception:
                     pass
 
+            def _read_snippet_sync(path_str: str) -> str:
+                with open(path_str, "r", encoding="utf-8", errors="replace") as fh:
+                    return "".join(fh.readlines()[:200])
+
             file_list = []
             for f in files[:30]:
                 content = ""
                 if local_path:
                     try:
                         fpath = os.path.join(local_path, f.path)
-                        with open(fpath, "r", encoding="utf-8", errors="replace") as fh:
-                            lines = fh.readlines()
-                            content = "".join(lines[:200])
+                        content = await asyncio.to_thread(_read_snippet_sync, fpath)
                     except (OSError, IOError):
                         content = ""
                 file_list.append({

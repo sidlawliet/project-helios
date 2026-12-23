@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 import re
 from pathlib import Path
@@ -158,7 +159,7 @@ class IndexerService:
                     "size_bytes": size,
                     "loc": loc,
                     "dependencies": deps if deps else None,
-                    "content_hash": str(hash(content)),
+                    "content_hash": hashlib.sha256(content).hexdigest(),
                 }
             )
 

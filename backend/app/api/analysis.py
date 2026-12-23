@@ -1,8 +1,8 @@
 import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_
-from collections import defaultdict
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from app.dependencies import get_db
 from app.schemas.analysis import AnalysisResponse, AnalysisTrigger
 from app.models.analysis import Analysis, AnalysisStatus, AgentRun, Finding
@@ -46,16 +46,16 @@ async def get_analysis(
     db: AsyncSession = Depends(get_db),
 ):
     """Get analysis status and results."""
-    result = await db.execute(select(Analysis).where(Analysis.id == analysis_id))
+    result = await db.execute(
+        select(Analysis)
+        .options(selectinload(Analysis.agents))
+        .where(Analysis.id == analysis_id)
+    )
     analysis = result.scalar_one_or_none()
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
 
-    # Enrich with agent info
-    agent_result = await db.execute(
-        select(AgentRun).where(AgentRun.analysis_id == analysis_id)
-    )
-    agents = agent_result.scalars().all()
+    agents = analysis.agents or []
 
     # Calculate total findings & live overall progress from agent runs
     total_findings = 0
@@ -116,42 +116,37 @@ async def get_findings_grouped(
     db: AsyncSession = Depends(get_db),
 ):
     """Get findings grouped by category/severity for easier frontend rendering."""
-    result = await db.execute(
-        select(Finding).join(AgentRun).where(AgentRun.analysis_id == analysis_id)
-    )
-    findings = result.scalars().all()
-
-    # Group by category
-    categories = {}
-    severity_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
-
-    for f in findings:
-        cat = f.category or "general"
-        if cat not in categories:
-            categories[cat] = []
-        categories[cat].append({
-            "id": str(f.id),
-            "title": f.title,
-            "severity": f.severity,
-            "file_path": f.file_path,
-            "description": f.description,
-            "code_snippet": f.code_snippet,
-            "suggestion": f.suggestion,
-            "line_start": f.line_start,
-            "line_end": f.line_end,
-        })
-        if f.severity in severity_counts:
-            severity_counts[f.severity] += 1
-
-    # Get agent role for context
     agent_result = await db.execute(
-        select(AgentRun).where(AgentRun.analysis_id == analysis_id)
+        select(AgentRun)
+        .options(selectinload(AgentRun.findings))
+        .where(AgentRun.analysis_id == analysis_id)
     )
     agents = agent_result.scalars().all()
-    agent_roles = {str(a.id): a.role for a in agents}
+
+    categories: dict[str, list[dict]] = {}
+    severity_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+    total_findings = 0
+
+    for agent in agents:
+        for f in agent.findings or []:
+            total_findings += 1
+            cat = f.category or "general"
+            categories.setdefault(cat, []).append({
+                "id": str(f.id),
+                "title": f.title,
+                "severity": f.severity,
+                "file_path": f.file_path,
+                "description": f.description,
+                "code_snippet": f.code_snippet,
+                "suggestion": f.suggestion,
+                "line_start": f.line_start,
+                "line_end": f.line_end,
+            })
+            if f.severity in severity_counts:
+                severity_counts[f.severity] += 1
 
     return {
-        "total_findings": len(findings),
+        "total_findings": total_findings,
         "severity_counts": severity_counts,
         "categories": {k: {"findings": v, "count": len(v)} for k, v in categories.items()},
         "agents": {str(a.id): {"role": a.role, "status": a.status} for a in agents},
@@ -245,88 +240,74 @@ async def get_tech_debt(
     }
 
 
-@router.get("/{analysis_id}/dependency-graph")
-async def get_dependency_graph(
-    analysis_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-):
-    """Get dependency graph data in React Flow format."""
-    # Get the repository_id from the analysis
-    result = await db.execute(
-        select(Analysis).where(Analysis.id == analysis_id)
-    )
-    analysis = result.scalar_one_or_none()
-    if not analysis:
-        raise HTTPException(status_code=404, detail="Analysis not found")
+_LANG_COLORS = {
+    ".py": "#3572A5", ".js": "#f7df1e", ".ts": "#3178c6",
+    ".tsx": "#3178c6", ".jsx": "#61dafb", ".go": "#00ADD8",
+    ".rs": "#dea584", ".java": "#b07219", ".rb": "#701516",
+    ".vue": "#42b883", ".svelte": "#ff3e00", ".css": "#563d7c",
+}
 
-    # Get files for this repo
-    file_result = await db.execute(
-        select(FileNode).where(FileNode.repository_id == analysis.repository_id)
-        .order_by(FileNode.loc.desc()).limit(200)
-    )
-    files = file_result.scalars().all()
 
-    nodes = []
-    edges = []
-    added_dirs = set()
+def _make_dir_node(parent: str, label: str) -> dict:
+    return {
+        "id": f"dir:{parent}",
+        "type": "default",
+        "position": {"x": 0, "y": 0},
+        "data": {"label": label, "type": "directory", "path": parent},
+        "style": {
+            "background": "#1e1b4b",
+            "color": "#8faeff",
+            "border": "1px solid #312e81",
+            "borderRadius": "8px",
+            "padding": "6px 12px",
+            "fontSize": "12px",
+            "fontFamily": "JetBrains Mono, monospace",
+        },
+    }
 
-    # Collect unique directories for cluster nodes
+
+def _make_file_node(file_node: FileNode) -> dict:
+    color = _LANG_COLORS.get(file_node.extension or "", "#6b7280")
+    return {
+        "id": f"file:{file_node.path}",
+        "type": "default",
+        "position": {"x": 0, "y": 0},
+        "data": {
+            "label": file_node.filename,
+            "type": "file",
+            "path": file_node.path,
+            "language": file_node.language,
+            "loc": file_node.loc,
+        },
+        "style": {
+            "background": "#111827",
+            "color": "#e5e7eb",
+            "border": f"1px solid {color}40",
+            "borderLeft": f"3px solid {color}",
+            "borderRadius": "6px",
+            "padding": "4px 10px",
+            "fontSize": "11px",
+            "fontFamily": "JetBrains Mono, monospace",
+        },
+    }
+
+
+def _build_dependency_graph(files: list[FileNode]) -> dict:
+    """Convert indexed FileNode rows into React Flow nodes and edges."""
+    nodes: list[dict] = []
+    edges: list[dict] = []
+    added_dirs: set[str] = set()
+
     for f in files:
         parts = f.path.split("/")
         for i in range(1, len(parts)):
             parent = "/".join(parts[:i])
             if parent not in added_dirs:
                 added_dirs.add(parent)
-                nodes.append({
-                    "id": f"dir:{parent}",
-                    "type": "default",
-                    "position": {"x": 0, "y": 0},
-                    "data": {"label": parts[i-1], "type": "directory", "path": parent},
-                    "style": {
-                        "background": "#1e1b4b",
-                        "color": "#8faeff",
-                        "border": "1px solid #312e81",
-                        "borderRadius": "8px",
-                        "padding": "6px 12px",
-                        "fontSize": "12px",
-                        "fontFamily": "JetBrains Mono, monospace",
-                    },
-                })
+                nodes.append(_make_dir_node(parent, parts[i - 1]))
 
-        # File nodes
-        ext = f.extension or ""
-        lang_colors = {
-            ".py": "#3572A5", ".js": "#f7df1e", ".ts": "#3178c6",
-            ".tsx": "#3178c6", ".jsx": "#61dafb", ".go": "#00ADD8",
-            ".rs": "#dea584", ".java": "#b07219", ".rb": "#701516",
-            ".vue": "#42b883", ".svelte": "#ff3e00", ".css": "#563d7c",
-        }
-        color = lang_colors.get(ext, "#6b7280")
+        nodes.append(_make_file_node(f))
 
-        nodes.append({
-            "id": f"file:{f.path}",
-            "type": "default",
-            "position": {"x": 0, "y": 0},
-            "data": {
-                "label": f.filename,
-                "type": "file",
-                "path": f.path,
-                "language": f.language,
-                "loc": f.loc,
-            },
-            "style": {
-                "background": "#111827",
-                "color": "#e5e7eb",
-                "border": f"1px solid {color}40",
-                "borderLeft": f"3px solid {color}",
-                "borderRadius": "6px",
-                "padding": "4px 10px",
-                "fontSize": "11px",
-                "fontFamily": "JetBrains Mono, monospace",
-            },
-        })
-
-        # Edges: file -> parent directory
         parent_dir = "/".join(parts[:-1]) if len(parts) > 1 else ""
         if parent_dir:
             edges.append({
@@ -338,13 +319,9 @@ async def get_dependency_graph(
                 "style": {"stroke": "#374151", "strokeWidth": 1},
             })
 
-        # Edges: import relationships
-        deps = f.dependencies or {}
-        imports = deps.get("imports", [])
-        for imp in imports[:5]:  # max 5 edges per file
-            edge_id = f"imp:{f.path}->{imp}"
+        for imp in (f.dependencies or {}).get("imports", [])[:5]:
             edges.append({
-                "id": edge_id,
+                "id": f"imp:{f.path}->{imp}",
                 "source": f"file:{f.path}",
                 "target": f"file:{imp}",
                 "type": "smoothstep",
@@ -355,6 +332,28 @@ async def get_dependency_graph(
     return {"nodes": nodes, "edges": edges}
 
 
+@router.get("/{analysis_id}/dependency-graph")
+async def get_dependency_graph(
+    analysis_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Get dependency graph data in React Flow format."""
+    result = await db.execute(
+        select(Analysis).where(Analysis.id == analysis_id)
+    )
+    analysis = result.scalar_one_or_none()
+    if not analysis:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
+    file_result = await db.execute(
+        select(FileNode)
+        .where(FileNode.repository_id == analysis.repository_id)
+        .order_by(FileNode.loc.desc())
+        .limit(200)
+    )
+    return _build_dependency_graph(list(file_result.scalars().all()))
+
+
 @router.get("/{analysis_id}/pull-requests")
 async def get_pull_requests(
     analysis_id: uuid.UUID,
@@ -362,7 +361,9 @@ async def get_pull_requests(
 ):
     """Generate pull request suggestions from analysis findings."""
     result = await db.execute(
-        select(Analysis).where(Analysis.id == analysis_id)
+        select(Analysis)
+        .options(selectinload(Analysis.repository), selectinload(Analysis.agents).selectinload(AgentRun.findings))
+        .where(Analysis.id == analysis_id)
     )
     analysis = result.scalar_one_or_none()
     if not analysis:
@@ -374,13 +375,12 @@ async def get_pull_requests(
     from app.providers.base import get_provider
     from app.agents.base import create_agent
 
-    # Get all findings
-    findings_result = await db.execute(
-        select(Finding).join(AgentRun).where(AgentRun.analysis_id == analysis_id)
-    )
-    findings = findings_result.scalars().all()
-
-    repo = await db.get(Repository, analysis.repository_id)
+    findings = [
+        f
+        for agent in (analysis.agents or [])
+        for f in (agent.findings or [])
+    ]
+    repo = analysis.repository
 
     context = {
         "repo_name": repo.name if repo else "unknown",

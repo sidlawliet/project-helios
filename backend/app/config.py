@@ -10,11 +10,11 @@ class Settings(BaseSettings):
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = False
 
-    # Database
+    # Database (read from DATABASE_URL env var; local fallback uses SQLite without embedded credentials)
     DATABASE_URL: str = (
         "sqlite+aiosqlite:////tmp/helios.db"
         if os.environ.get("VERCEL")
-        else "postgresql+asyncpg://helios:helios_secret@localhost:5432/helios"
+        else "sqlite+aiosqlite:///./helios.db"
     )
 
     # CORS
