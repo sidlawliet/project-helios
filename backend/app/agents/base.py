@@ -28,6 +28,27 @@ class BaseAgent(ABC):
         self.role = role
         self.provider = provider
 
+    @staticmethod
+    def format_files_context(context: dict, max_chars: int = 20000) -> str:
+        """Build a token-bounded summary of repository paths and real file contents."""
+        files = context.get("files", [])
+        lines: list[str] = []
+        used = 0
+        for f in files[:35]:
+            path = f.get("path", "")
+            lang = f.get("language", "unknown")
+            loc = f.get("loc", 0)
+            content = (f.get("content") or "").strip()
+            header = f"--- {path} ({lang}, {loc} lines) ---"
+            if content and used + len(header) + 200 < max_chars:
+                snippet = content[: min(2200, max_chars - used - len(header) - 20)]
+                block = f"{header}\n{snippet}\n"
+            else:
+                block = f"- {path} ({lang}, {loc} lines)\n"
+            lines.append(block)
+            used += len(block)
+        return "\n".join(lines)
+
     @abstractmethod
     def get_system_prompt(self) -> str:
         ...

@@ -39,17 +39,17 @@ Output JSON with this exact structure:
       "file_path": "relative/file/path",
       "line_start": null,
       "line_end": null,
+      "code_snippet": "exact offending lines from source",
       "effort_hours": 0.0,
       "suggestion": "Suggested fix"
     }
   ]
-}"""
+}
+
+Only report issues actually observed in the provided source code. Do not guess from filenames alone."""
 
     def get_user_prompt(self, context: dict) -> str:
-        files_list = "\n".join(
-            f"  - {f['path']} ({f['language']}, {f.get('loc', 0)} lines)"
-            for f in context.get("files", [])[:50]
-        )
+        files_context = self.format_files_context(context)
         return f"""Review the code quality of this repository:
 
 Repository: {context.get('repo_name', 'unknown')}
@@ -57,7 +57,7 @@ URL: {context.get('repo_url', 'unknown')}
 Languages: {context.get('language_stats', {})}
 Total files: {context.get('file_count', 0)}
 
-Key files:
-{files_list}
+Files and source contents:
+{files_context}
 
-Identify code quality issues and provide findings in the specified JSON format."""
+Identify real code quality issues verified in the source code and provide findings in the specified JSON format."""

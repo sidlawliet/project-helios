@@ -36,16 +36,16 @@ Output JSON with this exact structure:
       "severity": "critical|high|medium|low",
       "category": "architecture|coupling|cohesion|scalability",
       "file_path": "relative/file/path if applicable",
+      "code_snippet": "relevant code snippet if applicable",
       "suggestion": "Suggested improvement"
     }
   ]
-}"""
+}
+
+Only report issues actually observed in the provided source code. Do not guess from filenames alone."""
 
     def get_user_prompt(self, context: dict) -> str:
-        files_list = "\n".join(
-            f"  - {f['path']} ({f['language']}, {f.get('loc', 0)} lines)"
-            for f in context.get("files", [])[:50]
-        )
+        files_context = self.format_files_context(context)
         return f"""Analyze the architecture of this repository:
 
 Repository: {context.get('repo_name', 'unknown')}
@@ -53,7 +53,7 @@ URL: {context.get('repo_url', 'unknown')}
 Languages: {context.get('language_stats', {})}
 Total files: {context.get('file_count', 0)}
 
-Key files:
-{files_list}
+Files and source contents:
+{files_context}
 
 Provide a complete architecture analysis in the specified JSON format."""
