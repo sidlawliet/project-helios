@@ -1,0 +1,39 @@
+databases:
+  - name: helios-db
+    databaseName: helios
+    user: helios
+    plan: free
+
+services:
+  - type: keyvalue
+    name: helios-redis
+    plan: free
+    ipAllowList: []
+
+  - type: web
+    name: helios-backend
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: helios-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: helios-redis
+          property: connectionString
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL_NAME
+        value: openai/gpt-oss-120b
+      - key: REPO_STORAGE_PATH
+        value: /tmp/helios/repos
+      - key: CORS_ORIGINS
+        value: '["http://localhost:3000"]'
+      - key: DEBUG
+        value: "false"
